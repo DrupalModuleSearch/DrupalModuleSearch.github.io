@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const runNode = promisify(execFile);
+const script = fileURLToPath(new URL('./fullSync.mjs', import.meta.url));
+
+function project(nid, title, changed = '2020-01-01T00:00:00Z') {
+  return {
+    id: String(nid),
+    type: 'node--project_module',
+    attributes: {
+      drupal_internal__nid: nid,
+      title,
+      changed,
+      field_project_machine_name: 'module_' + nid,
+      body: { value: '<p>Search &amp; discovery.</p>' },
+    },
+    relationships: { field_module_categories: { data: [{ type: 'taxonomy_term--categories', id: 'cat' }] } },
+  };
+}
+
+test('sync replays failed imports, resumes a bounded scan, and reconciles removals', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'drupal-sync-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  let projects = [project(1, 'One'), project(2, 'Two'), project(3, 'Three')];
+  let collectionExists = false;
+  let authorFacet = true;
+  let failImport = true;
+  const indexed = new Map();
+  const fetches = [];
+  const imports = [];
+  const server = createServer(async (req, res) => {
+    function reply(value, status = 200) {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(value));
+    }
+
+    const url = new URL(req.url, 'http://' + req.headers.host);
+    if (url.pathname === '/projects') {
+      const after = Number(url.searchParams.get('filter[after-id][condition][value]'));
+      const since = Number(url.searchParams.get('filter[updated][condition][value]'));
+      const limit = Number(url.searchParams.get('page[limit]'));
+      fetches.push({ after, since });
+      const eligible = projects.filter(p => p.attributes.drupal_internal__nid > after
+        && Date.parse(p.attributes.changed) / 1000 >= since);
+      reply({
+        data: eligible.slice(0, limit),
+        links: eligible.length > limit ? { next: { href: url.href } } : {},
+        included: [{ type: 'taxonomy_term--categories', id: 'cat', attributes: { name: 'Testing' } }],
+      });
+    } else if (url.pathname === '/collections') {
+      collectionExists = true;
+      req.resume();
+      reply({});
+    } else if (url.pathname === '/collections/modules') {
+      if (req.method === 'PATCH') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const { fields } = JSON.parse(body);
+        assert.deepEqual(fields, [
+          { name: 'author', drop: true },
+          { name: 'author', type: 'string', optional: true, facet: true },
+        ]);
+        authorFacet = true;
+        reply({});
+      } else {
+        reply({ fields: [{ name: 'author', facet: authorFacet }] }, collectionExists ? 200 : 404);
+      }
+    } else if (url.pathname.endsWith('/documents/import')) {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      const documents = body.split('\n').map(line => JSON.parse(line));
+      imports.push(documents.map(document => document.id));
+      const results = documents.map(doc => {
+        if (failImport && doc.id === '2') {
+          failImport = false;
+          return { success: false, error: 'simulated rejection' };
+        }
+        indexed.set(doc.id, doc);
+        return { success: true };
+      });
+      res.end(results.map(result => JSON.stringify(result)).join('\n'));
+    } else if (req.method === 'DELETE' && url.pathname.startsWith('/collections/modules/documents/')) {
+      reply({}, indexed.delete(url.pathname.split('/').at(-1)) ? 200 : 404);
+    } else {
+      reply({}, 404);
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+
+  function sync(...args) {
+    return runNode(process.execPath, [script, ...args], { env: {
+      ...process.env,
+      DRUPAL_PROJECTS_URL: origin + '/projects',
+      DRUPAL_PAGE_SIZE: '2',
+      SYNC_DB: join(directory, 'state.sqlite'),
+      TYPESENSE_URL: origin,
+      TYPESENSE_API_KEY: 'test-key',
+      TYPESENSE_COLLECTION: 'modules',
+    } });
+  }
+
+  await assert.rejects(sync('--max-pages', '1'), { stderr: /Typesense rejected 1 documents: 2/ });
+  assert.deepEqual([...indexed.keys()], ['1']);
+  assert.deepEqual(fetches, [{ after: 0, since: 0 }]);
+
+  const resumed = await sync('--max-pages', '1');
+  assert.match(resumed.stdout, /Published 2 pending index changes/);
+  assert.match(resumed.stdout, /Completed full scan/);
+  assert.deepEqual(fetches.map(f => f.after), [0, 2]);
+  assert.deepEqual(imports, [['1', '2'], ['1', '2'], ['3']]);
+  assert.deepEqual(indexed.get('1').category, ['Testing']);
+  assert.equal(indexed.get('1').description, 'Search & discovery.');
+
+  authorFacet = false;
+  const recent = new Date().toISOString();
+  projects = [project(1, 'One Updated', recent), project(3, 'Three'), project(4, 'Four', recent)];
+  await sync();
+  assert.equal(authorFacet, true);
+  assert.ok(fetches.at(-1).since > 0);
+  assert.equal(indexed.get('1').title, 'One Updated');
+  assert.ok(indexed.has('2'));
+  assert.deepEqual(imports.at(-1), ['1', '4']);
+
+  const unchanged = await sync();
+  assert.match(unchanged.stdout, /published 0/);
+  assert.deepEqual(imports.at(-1), ['1', '4']);
+  assert.equal(imports.length, 4);
+
+  await sync('--full', '--max-pages', '1');
+  assert.ok(indexed.has('2'));
+  await sync('--max-pages', '1');
+  assert.deepEqual([...indexed.keys()].sort(), ['1', '3', '4']);
+
+  collectionExists = false;
+  indexed.clear();
+  const rebuilt = await sync();
+  assert.match(rebuilt.stdout, /Published 3 pending index changes/);
+  assert.deepEqual([...indexed.keys()].sort(), ['1', '3', '4']);
+});

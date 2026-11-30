@@ -1,9 +1,9 @@
 import { createWebHashHistory, createRouter } from "vue-router";
 
 import DrupalModuleSearch from '@/components/DrupalModuleSearch';
-import ES from '@/elasticsearch';
+import Search from '@/search';
 
-const pathParams = ['query'].concat(Object.keys(ES.facetMap)).map((key) => `:${key}?`).join('/');
+const pathParams = ['query'].concat(Search.routeFacetKeys).map((key) => `:${key}?`).join('/');
 export default new createRouter({
   history: createWebHashHistory(),
   routes: [

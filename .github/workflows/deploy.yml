@@ -16,16 +16,16 @@ jobs:
       uses: borales/actions-yarn@v4
       with:
         cmd: install
-    - name: Write config file
-      uses: finnp/create-file-action@1.0.0
-      env:
-        FILE_NAME: "src/config.js"
-        FILE_DATA: "export default { HOST: 'https://elastic.thingy-ma-jig.co.uk/', ELASTIC_INDEX: 'prod_drupal' }"
     - name: Build
       uses: borales/actions-yarn@v4
+      env:
+        VUE_APP_TYPESENSE_URL: ${{ vars.TYPESENSE_URL }}
+        VUE_APP_TYPESENSE_COLLECTION: ${{ vars.TYPESENSE_COLLECTION }}
+        VUE_APP_TYPESENSE_SEARCH_KEY: ${{ vars.TYPESENSE_SEARCH_KEY }}
       with:
         cmd: build
     - name: Deploy
+      if: ${{ vars.TYPESENSE_URL != '' }}
       uses: JamesIves/github-pages-deploy-action@v4.4.1
       with:
         branch: master
