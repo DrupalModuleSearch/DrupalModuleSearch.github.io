@@ -18,7 +18,8 @@ jobs:
     - name: Install
       uses: borales/actions-yarn@v4
       with:
-        cmd: install
+        # Vue CLI locks a transitive dependency with a legacy Node engine range.
+        cmd: install --frozen-lockfile --ignore-engines
     - name: Build
       uses: borales/actions-yarn@v4
       env:
