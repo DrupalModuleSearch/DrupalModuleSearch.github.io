@@ -4,61 +4,25 @@
   "private": true,
   "description": "Drupal Module Search",
   "author": "Nicholas Thompson <njt1982@gmail.com>",
+  "type": "module",
   "scripts": {
-    "serve": "vue-cli-service serve",
-    "build": "vue-cli-service build",
-    "lint": "vue-cli-service lint",
-    "deploy": "npm run build; push-dir --dir=dist --branch=master --cleanup",
+    "dev": "vite",
+    "serve": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
     "sync": "node sync/fullSync.mjs",
     "fullSync": "node sync/fullSync.mjs --full"
   },
   "dependencies": {
-    "bootstrap": "^5.0",
-    "core-js": "^3.8.3",
-    "font-awesome": "^4.7.0",
-    "lodash": "^4.17.21",
-    "v3-infinite-loading": "^1.0.5",
-    "vue": "^3.0.0-beta.1",
-    "vue-router": "^4.0"
+    "bootstrap": "^5.3.9",
+    "vue": "^3.5.46",
+    "vue-router": "^4.6.5"
   },
   "devDependencies": {
-    "@babel/core": "^7.12.16",
-    "@babel/eslint-parser": "^7.12.16",
-    "@vue/cli-plugin-babel": "~5.0.1",
-    "@vue/cli-plugin-eslint": "~5.0.1",
-    "@vue/cli-service": "~5.0.1",
-    "@vue/compiler-sfc": "^3.0.0-beta.1",
-    "eslint": "^7.32.0",
-    "eslint-plugin-vue": "^8.0.3",
-    "sass": "^1.49.8",
-    "sass-loader": "^12.0",
-    "webpack": "^5.0"
+    "@vitejs/plugin-vue": "^6.0.11",
+    "vite": "^8.4.0"
   },
-  "eslintConfig": {
-    "root": true,
-    "env": {
-      "node": true
-    },
-    "extends": [
-      "plugin:vue/strongly-recommended",
-      "eslint:recommended"
-    ],
-    "parserOptions": {
-      "parser": "@babel/eslint-parser"
-    }
-  },
-  "postcss": {
-    "plugins": {
-      "autoprefixer": {}
-    }
-  },
-  "browserslist": [
-    "> 1%",
-    "last 2 versions",
-    "not ie <= 8"
-  ],
   "engines": {
-    "node": ">= 16.0.0",
-    "npm": ">= 8.0.0"
+    "node": "^22.13.0 || >=24.0.0"
   }
 }

@@ -1,12 +1,7 @@
-import { createApp, h } from "vue";
-import InfiniteLoading from "v3-infinite-loading";
-import App from './App';
+import { createApp } from 'vue';
+import 'bootstrap/dist/css/bootstrap.min.css';
+import './assets/search.css';
+import App from './App.vue';
 import router from './router';
 
-const app = createApp({
-  render: () => h(App)
-});
-
-app.use(router);
-app.component("InfiniteLoading", InfiniteLoading);
-app.mount("#app");
+createApp(App).use(router).mount('#app');

@@ -4,13 +4,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { fetchProjects } from './drupal.mjs';
+import { createThemeSource, fetchProjects } from './drupal.mjs';
 import { request } from './http.mjs';
 import { createSearchIndex } from './typesense.mjs';
 
 const overlapSeconds = 300;
 const publishBatchSize = 100;
 const defaultEndpoint = 'https://new.drupal.org/jsonapi/node/project_module';
+const defaultThemeEndpoint = 'https://www.drupal.org/api-d7/node.json';
 const localKey = 'local-dev-only-key';
 
 function positiveInteger(value, label, maximum = Number.MAX_SAFE_INTEGER) {
@@ -41,6 +42,8 @@ function configuration() {
 
   return {
     endpoint,
+    themeEndpoint: new URL(env.DRUPAL_THEMES_URL || defaultThemeEndpoint),
+    includeThemes: Boolean(env.DRUPAL_THEMES_URL) || endpoint.href === defaultEndpoint,
     host,
     collection,
     apiKey,
@@ -79,10 +82,29 @@ async function synchronize(db, config, options) {
   }
   setSetting.run('target', target);
 
-  const lastSuccess = Number(getSetting.get('checkpoint')?.value ?? 0);
-  const savedScan = getSetting.get('scan')?.value;
-  if (options.full && savedScan && !JSON.parse(savedScan).full) {
-    throw new Error('An incremental scan is in progress. Resume it with npm run sync before starting a full scan.');
+  // Existing catalogues predate project types and contain modules only.
+  if (!db.prepare("PRAGMA table_info('projects')").all().some(column => column.name === 'project_type')) {
+    db.exec("ALTER TABLE projects ADD COLUMN project_type TEXT NOT NULL DEFAULT 'project_module'");
+  }
+
+  const sources = [];
+  if (options.kind !== 'theme') {
+    sources.push({ type: 'project_module', endpoint: config.endpoint, prefix: '', label: 'modules' });
+  }
+  if (options.kind === 'theme' || (options.kind === 'all' && config.includeThemes)) {
+    const stored = getSetting.get('theme.endpoint')?.value;
+    if (stored && stored !== config.themeEndpoint.href) {
+      throw new Error('This SQLite file belongs to a different Drupal theme endpoint. Use a different SYNC_DB.');
+    }
+    setSetting.run('theme.endpoint', config.themeEndpoint.href);
+    sources.push({ type: 'project_theme', endpoint: config.themeEndpoint, prefix: 'theme.', label: 'themes', legacy: createThemeSource(request, config.themeEndpoint) });
+  }
+
+  for (const { prefix, label } of sources) {
+    const saved = getSetting.get(prefix + 'scan')?.value;
+    if (options.full && saved && !JSON.parse(saved).full) {
+      throw new Error('An incremental scan for ' + label + ' is in progress. Resume it before starting a full scan.');
+    }
   }
 
   const index = createSearchIndex(request, config.host, config.apiKey, config.collection);
@@ -92,10 +114,10 @@ async function synchronize(db, config, options) {
   const markPublished = db.prepare('UPDATE projects SET pending = 0 WHERE nid = ?');
   const removeTombstone = db.prepare('DELETE FROM projects WHERE nid = ?');
   const saveProject = db.prepare(
-    'INSERT INTO projects (nid, document, seen_run, pending) VALUES (?, ?, ?, 1) ' +
+    'INSERT INTO projects (nid, document, seen_run, pending, project_type) VALUES (?, ?, ?, 1, ?) ' +
     'ON CONFLICT(nid) DO UPDATE SET ' +
     'pending = CASE WHEN projects.document IS NOT excluded.document THEN 1 ELSE projects.pending END, ' +
-    'document = excluded.document, ' +
+    'document = excluded.document, project_type = excluded.project_type, ' +
     'seen_run = CASE WHEN excluded.seen_run > 0 THEN excluded.seen_run ELSE projects.seen_run END',
   );
 
@@ -117,64 +139,95 @@ async function synchronize(db, config, options) {
   const replayed = await publishPending();
   if (replayed) console.log('Published ' + replayed + ' pending index changes.');
 
-  const scan = savedScan ? JSON.parse(savedScan) : {
-    full: options.full || !lastSuccess,
-    generation: Number(getSetting.get('generation')?.value ?? 0) + 1,
-    started: Math.floor(Date.now() / 1000),
-    since: Math.max(lastSuccess - overlapSeconds, 0),
-    cursor: 0,
-  };
-  if (!savedScan) {
-    transaction(db, () => {
-      setSetting.run('generation', String(scan.generation));
-      setSetting.run('scan', JSON.stringify(scan));
-    });
-  }
+  for (const source of sources) await scanSource(source);
 
-  const mode = scan.full ? 'full' : 'incremental';
-  console.log('Starting ' + mode + ' scan after project ID ' + scan.cursor +
-    (scan.full ? '.' : ' for changes since ' + new Date(scan.since * 1000).toISOString() + '.'));
-  for (let page = 1; page <= options.maxPages; page += 1) {
-    const { documents, cursor, done } = await fetchProjects(request, config.endpoint, config.pageSize, scan);
-    if (scan.full && done && cursor === 0) {
-      throw new Error('Drupal returned an empty full catalogue. Existing projects were preserved.');
+  async function scanSource(source) {
+    const lastSuccess = Number(getSetting.get(source.prefix + 'checkpoint')?.value ?? 0);
+    const savedScan = getSetting.get(source.prefix + 'scan')?.value;
+    const scan = savedScan ? JSON.parse(savedScan) : {
+      full: options.full || !lastSuccess,
+      generation: Number(getSetting.get(source.prefix + 'generation')?.value ?? 0) + 1,
+      started: Math.floor(Date.now() / 1000),
+      since: Math.max(lastSuccess - overlapSeconds, 0),
+      cursor: 0,
+    };
+    if (!savedScan) {
+      transaction(db, () => {
+        setSetting.run(source.prefix + 'generation', String(scan.generation));
+        setSetting.run(source.prefix + 'scan', JSON.stringify(scan));
+      });
     }
 
-    scan.cursor = cursor;
-    transaction(db, () => {
-      for (const document of documents) {
-        saveProject.run(Number(document.id), JSON.stringify(document), scan.full ? scan.generation : 0);
+    const mode = scan.full ? 'full' : 'incremental';
+    console.log('Syncing ' + source.label + '.');
+    console.log('Starting ' + mode + ' scan from ' + (source.legacy ? 'page ' : 'project ID ') + scan.cursor +
+      (scan.full ? '.' : ' for changes since ' + new Date(scan.since * 1000).toISOString() + '.'));
+    for (let page = 1; page <= options.maxPages; page += 1) {
+      const { documents, cursor, done } = await (source.legacy
+        ? source.legacy.fetch(config.pageSize, scan)
+        : fetchProjects(request, source, config.pageSize, scan));
+      if (scan.full && done && scan.cursor === 0 && !documents.length) {
+        throw new Error('Drupal returned an empty full catalogue. Existing projects were preserved.');
       }
-      if (done) {
-        if (scan.full) {
-          db.prepare('UPDATE projects SET document = NULL, pending = 1 WHERE seen_run <> ?').run(scan.generation);
+
+      scan.cursor = cursor;
+      transaction(db, () => {
+        for (const document of documents) {
+          saveProject.run(Number(document.id), JSON.stringify(document), scan.full ? scan.generation : 0, source.type);
         }
-        setSetting.run('checkpoint', String(Math.max(lastSuccess, scan.started)));
-        db.exec("DELETE FROM settings WHERE key = 'scan'");
-      } else {
-        setSetting.run('scan', JSON.stringify(scan));
-      }
-    });
+        if (!done) setSetting.run(source.prefix + 'scan', JSON.stringify(scan));
+      });
 
-    const published = await publishPending();
-    console.log('Page ' + page + ': received ' + documents.length + ', published ' + published +
-      ', last project ID ' + cursor + '.');
-    if (done) {
-      console.log('Completed ' + mode + ' scan.');
-      return;
+      if (done) {
+        if (scan.full && source.legacy) {
+          // Offset pages can shift when upstream removes a record. Confirm IDs
+          // missing from the traversal before marking any theme for deletion.
+          const missing = db.prepare(
+            'SELECT nid FROM projects WHERE project_type = ? AND seen_run <> ? AND nid > ? ORDER BY nid LIMIT 50',
+          );
+          const markSeen = db.prepare('UPDATE projects SET seen_run = ? WHERE nid = ?');
+          let checked = 0;
+          for (let rows = missing.all(source.type, scan.generation, checked);
+            rows.length;
+            rows = missing.all(source.type, scan.generation, checked)) {
+            const existing = await source.legacy.existingIds(rows.map(row => row.nid));
+            transaction(db, () => {
+              for (const id of existing) markSeen.run(scan.generation, id);
+            });
+            checked = rows.at(-1).nid;
+          }
+        }
+        transaction(db, () => {
+          if (scan.full) {
+            db.prepare('UPDATE projects SET document = NULL, pending = 1 WHERE project_type = ? AND seen_run <> ?')
+              .run(source.type, scan.generation);
+          }
+          setSetting.run(source.prefix + 'checkpoint', String(Math.max(lastSuccess, scan.started)));
+          db.prepare('DELETE FROM settings WHERE key = ?').run(source.prefix + 'scan');
+        });
+      }
+
+      const published = await publishPending();
+      console.log('Page ' + page + ': received ' + documents.length + ', published ' + published +
+        ', next cursor ' + cursor + '.');
+      if (done) {
+        console.log('Completed ' + mode + ' scan.');
+        return;
+      }
     }
+    console.log('Page limit reached for ' + source.label + '. Run the sync again to resume.');
   }
-  console.log('Page limit reached. Run npm run sync again to resume.');
 }
 
 async function main() {
   const { values } = parseArgs({ options: {
     'max-pages': { type: 'string' },
     full: { type: 'boolean' },
+    type: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) {
-    console.log('Usage: npm run sync -- [--full] [--max-pages N]\n' +
+    console.log('Usage: npm run sync -- [--full] [--max-pages N] [--type module|theme|all]\n' +
       'First run scans the catalogue. Later runs fetch changed projects. --full reconciles removals.');
     return;
   }
@@ -182,6 +235,8 @@ async function main() {
   const maxPages = values['max-pages'] === undefined
     ? Infinity
     : positiveInteger(values['max-pages'], '--max-pages');
+  const kind = values.type ?? 'all';
+  if (!['module', 'theme', 'all'].includes(kind)) throw new Error('--type must be module, theme, or all');
   const config = configuration();
   mkdirSync(dirname(config.statePath), { recursive: true });
 
@@ -197,7 +252,7 @@ async function main() {
     }
     const db = new DatabaseSync(config.statePath);
     try {
-      await synchronize(db, config, { full: Boolean(values.full), maxPages });
+      await synchronize(db, config, { full: Boolean(values.full), maxPages, kind });
     } finally {
       db.close();
     }

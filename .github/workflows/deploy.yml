@@ -4,6 +4,9 @@ on:
   push:
     branches:
     - src
+  pull_request:
+    branches:
+    - src
 
 permissions:
   contents: write
@@ -14,22 +17,22 @@ jobs:
 
     steps:
     - name: Checkout
-      uses: actions/checkout@v3
+      uses: actions/checkout@v6
+    - name: Set up Node.js
+      uses: actions/setup-node@v6
+      with:
+        node-version-file: '.nvmrc'
+        cache: npm
     - name: Install
-      uses: borales/actions-yarn@v4
-      with:
-        # Vue CLI locks a transitive dependency with a legacy Node engine range.
-        cmd: install --frozen-lockfile --ignore-engines
+      run: npm ci
     - name: Build
-      uses: borales/actions-yarn@v4
+      run: npm run build
       env:
-        VUE_APP_TYPESENSE_URL: ${{ vars.TYPESENSE_URL }}
-        VUE_APP_TYPESENSE_COLLECTION: ${{ vars.TYPESENSE_COLLECTION }}
-        VUE_APP_TYPESENSE_SEARCH_KEY: ${{ vars.TYPESENSE_SEARCH_KEY }}
-      with:
-        cmd: build
+        VITE_TYPESENSE_URL: ${{ vars.TYPESENSE_URL }}
+        VITE_TYPESENSE_COLLECTION: ${{ vars.TYPESENSE_COLLECTION }}
+        VITE_TYPESENSE_SEARCH_KEY: ${{ vars.TYPESENSE_SEARCH_KEY }}
     - name: Deploy
-      if: ${{ vars.TYPESENSE_URL != '' }}
+      if: ${{ github.event_name == 'push' && vars.TYPESENSE_URL != '' }}
       uses: JamesIves/github-pages-deploy-action@v4.4.1
       with:
         branch: master
