@@ -1,45 +1,28 @@
-version: '3.7'
+name: drupal-module-search
 
 services:
-  elasticsearch:
-    image: elasticsearch:8.3.3
-    container_name: elasticsearch
+  typesense:
+    image: typesense/typesense:30.2
+    command: --data-dir=/data
     environment:
-      - cluster.name=drupal-module-search
-      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
-      - discovery.type=single-node
-      - bootstrap.memory_lock=true
-      - xpack.security.enabled=false
-      - "http.cors.enabled=true"
-      - "http.cors.allow-origin='*'"
-      - "http.cors.allow-methods=OPTIONS, HEAD, GET, POST, PUT, DELETE"
-      - "http.cors.allow-headers=X-Requested-With,X-Auth-Token,Content-Type,Content-Length"
-      - "http.cors.allow-credentials=true"
-    ulimits:
-      memlock:
-        soft: -1
-        hard: -1
-      nofile:
-        soft: 65536
-        hard: 65536
-    cap_add:
-      - IPC_LOCK
+      TYPESENSE_API_KEY: ${TYPESENSE_API_KEY:-local-dev-only-key}
+    ports:
+      - "127.0.0.1:${TYPESENSE_PORT:-8108}:8108"
     volumes:
-      - elasticsearch-data:/usr/share/elasticsearch/data
-    ports:
-      - 9200:9200
-      - 9300:9300
+      - typesense-data:/data
 
-  kibana:
-    container_name: kibana
-    image: docker.elastic.co/kibana/kibana:8.3.3
+  search-gateway:
+    image: caddy:2-alpine
+    profiles: [lan]
     environment:
-      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      TYPESENSE_COLLECTION: ${TYPESENSE_COLLECTION:-drupal_modules}
+      TYPESENSE_SEARCH_KEY: ${TYPESENSE_SEARCH_KEY:-}
     ports:
-      - 5601:5601
+      - "0.0.0.0:${TYPESENSE_LAN_PORT:-8109}:8080"
+    volumes:
+      - ./search.Caddyfile:/etc/caddy/Caddyfile:ro
     depends_on:
-      - elasticsearch
+      - typesense
 
 volumes:
-  elasticsearch-data:
-    driver: local
+  typesense-data:

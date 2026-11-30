@@ -29,7 +29,7 @@
                 type="search"
                 class="form-control"
                 v-model="mutableQuery"
-                @input="runSearch"
+                @input="runSearch($event.target.value)"
                 placeholder="Search"
               >
             </div>
@@ -40,7 +40,7 @@
             <Facet
               v-for="aggregation in sortedAggregations"
               :aggregation="aggregation"
-              :key="aggregation.id"
+              :key="aggregation.key"
               @toggleFacet="toggleFacet"
             />
           </div>
@@ -52,11 +52,12 @@
 
 <script>
 import _debounce from 'lodash/debounce';
-import ES from '@/elasticsearch';
+import Search from '@/search';
 import Facet from './DmsFacet/DmsFacet';
 
 export default {
   props: {
+    query: { type: String, default: '' },
     aggregations: {
       type: Array,
       default() { return [] }
@@ -67,8 +68,13 @@ export default {
   },
   data() {
     return {
-      mutableQuery: ES.query,
+      mutableQuery: this.query === '-' ? '' : this.query,
     };
+  },
+  watch: {
+    query(value) {
+      this.mutableQuery = value === '-' ? '' : value;
+    },
   },
   methods: {
     toggleSidebar() {
@@ -85,7 +91,7 @@ export default {
       }
 
       return Object
-        .keys(ES.facetMap)
+        .keys(Search.facetMap)
         .reduce((acc, key) => {
           const agg = this.aggregations.find(a => a.key === key)
           if (agg) {
@@ -95,9 +101,7 @@ export default {
         }, [])
     },
     runSearch() {
-      return _debounce(function inputCaptured(e) {
-        this.$emit('runSearch', e.srcElement.value);
-      }, 250).bind(this);
+      return _debounce(value => this.$emit('runSearch', value), 250);
     },
   },
 };

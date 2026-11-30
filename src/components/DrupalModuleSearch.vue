@@ -8,9 +8,12 @@
       @runSearch="updateQuery"
       @toggleFacet="toggleFacet"
       :aggregations="aggregations"
+      :query="$route.params.query"
     />
     <MainPageWrapper
       :hits="hits"
+      :has-more="hasMore"
+      :search-error="searchError"
       :search-in-progress="searchInProgress"
       :load-more="loadMore"
       :reset-toggle="resetToggle"
@@ -21,7 +24,7 @@
 <script>
 import DmsSidebar from '@/components/DmsSidebar/DmsSidebar';
 import MainPageWrapper from '@/components/MainPageWrapper/MainPageWrapper';
-import ES from '@/elasticsearch';
+import Search from '@/search';
 
 export default {
   components: {
@@ -31,7 +34,10 @@ export default {
   data() {
     return {
       sidebarExpanded: false,
-      hits: null,
+      hits: [],
+      hasMore: false,
+      searchError: '',
+      requestVersion: 0,
       aggregations: null,
       page: 0,
       resetToggle: false,
@@ -39,51 +45,51 @@ export default {
     };
   },
   methods: {
-    loadMore($state) {
-      $state.loading();
-      this.page += 1;
-      this.searchInProgress = true;
+    async loadMore($state) {
+      if (this.searchInProgress) return;
 
-      ES.search(this.page)
-        .then((response) => {
-          this.hits.push(...response.hits.hits);
-          this.aggregations = response.aggregations;
-          if (response.hits.hits.length < ES.pageLength) {
-            $state.complete();
-          }
-        })
-        .catch(() => {
-          $state.error();
-        })
-        .finally(() => {
-          this.searchInProgress = false;
-          $state.loaded();
-        });
+      const version = this.requestVersion;
+      const nextPage = this.page + 1;
+      $state.loading();
+      this.searchInProgress = true;
+      try {
+        const response = await Search.search(nextPage);
+        if (version !== this.requestVersion) return;
+        this.page = nextPage;
+        this.hits.push(...response.hits);
+        if (response.hasMore) $state.loaded();
+        else $state.complete();
+        this.hasMore = response.hasMore;
+      } catch {
+        if (version === this.requestVersion) $state.error();
+      } finally {
+        if (version === this.requestVersion) this.searchInProgress = false;
+      }
     },
     toggleSidebar() {
       this.sidebarExpanded = !this.sidebarExpanded;
     },
     updateQuery(query) {
-      ES.query = query;
+      Search.query = query;
       this.updateRoute();
     },
     updateRoute() {
       // Params starts with query.
-      const params = { query: ES.query };
+      const params = { query: Search.query };
       if (params.query === undefined || params.query.length === 0) {
         params.query = '-';
       }
 
       // Now add a param for each of the facetMap. Each param will be at least '-'.
-      Object.keys(ES.facetMap).forEach((key) => {
+      Search.routeFacetKeys.forEach((key) => {
         params[key] = '-';
-        if (ES.activeFacets[key] && ES.activeFacets[key].length) {
-          params[key] = ES.activeFacets[key].join(',');
+        if (Search.activeFacets[key] && Search.activeFacets[key].length) {
+          params[key] = Search.activeFacets[key].map(encodeURIComponent).join(',');
         }
       });
 
       // Strip any trailing - placeholders from the URL
-      ['query', ...Object.keys(ES.facetMap)].reverse().some((key) => {
+      ['query', ...Search.routeFacetKeys].reverse().some((key) => {
         if (params[key] === '-') {
           // Remove key
           delete params[key];
@@ -100,15 +106,15 @@ export default {
       });
     },
     toggleFacet(key, value) {
-      ES.activeFacets[key] = ES.activeFacets[key] || [];
+      Search.activeFacets[key] = Search.activeFacets[key] || [];
 
       // If this value exists in the array, splice it out.
-      const existingIndex = ES.activeFacets[key].indexOf(value);
+      const existingIndex = Search.activeFacets[key].indexOf(value);
       if (existingIndex !== -1) {
-        ES.activeFacets[key].splice(existingIndex, 1);
+        Search.activeFacets[key].splice(existingIndex, 1);
       } else {
         // Otherwise push it in.
-        ES.activeFacets[key].push(value);
+        Search.activeFacets[key].push(value);
       }
 
       this.updateRoute();
@@ -117,33 +123,48 @@ export default {
   watch: {
     '$route.params': {
       immediate: true,
-      handler(routeParams) {
-        Object.keys(ES.facetMap).forEach((key) => {
+      async handler(routeParams) {
+        Object.keys(Search.facetMap).forEach((key) => {
           if (routeParams[key] && routeParams[key] !== '-') {
-            ES.activeFacets[key] = routeParams[key].split(',');
+            Search.activeFacets[key] = routeParams[key].split(',').map(value => {
+              try {
+                return decodeURIComponent(value);
+              } catch {
+                return value;
+              }
+            });
           } else {
-            ES.activeFacets[key] = null;
+            Search.activeFacets[key] = null;
           }
         });
 
         if (routeParams.query === undefined || routeParams.query.length === 0 || routeParams.query === '-') {
-          ES.query = undefined;
+          Search.query = undefined;
         } else {
-          ES.query = routeParams.query;
+          Search.query = routeParams.query;
         }
 
+        const version = ++this.requestVersion;
         this.page = 0;
+        this.hits = [];
+        this.hasMore = false;
         this.searchInProgress = true;
+        this.searchError = '';
         this.resetToggle = !this.resetToggle;
 
-        ES.search(0)
-          .then((response) => {
-            this.hits = response.hits.hits;
-            this.aggregations = response.aggregations;
-          })
-          .finally(() => {
-            this.searchInProgress = false;
-          });
+        try {
+          const response = await Search.search(0);
+          if (version !== this.requestVersion) return;
+          this.hits = response.hits;
+          this.aggregations = response.aggregations;
+          this.hasMore = response.hasMore;
+        } catch (error) {
+          if (version !== this.requestVersion) return;
+          this.aggregations = [];
+          this.searchError = error.message || 'Search is unavailable.';
+        } finally {
+          if (version === this.requestVersion) this.searchInProgress = false;
+        }
       },
     },
   },

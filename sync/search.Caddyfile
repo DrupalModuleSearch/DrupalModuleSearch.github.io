@@ -1,0 +1,44 @@
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	@preflight {
+		method OPTIONS
+		path /collections/{$TYPESENSE_COLLECTION}/documents/search
+	}
+	@search {
+		method GET
+		path /collections/{$TYPESENSE_COLLECTION}/documents/search
+	}
+	@health {
+		method GET
+		path /health
+	}
+
+	handle @preflight {
+		header {
+			Access-Control-Allow-Origin *
+			Access-Control-Allow-Methods "GET, OPTIONS"
+			Access-Control-Allow-Headers "X-TYPESENSE-API-KEY"
+		}
+		respond 204
+	}
+
+	handle @search {
+		header Access-Control-Allow-Origin *
+		reverse_proxy typesense:8108 {
+			header_up X-TYPESENSE-API-KEY "{$TYPESENSE_SEARCH_KEY}"
+			header_down -Access-Control-Allow-Origin
+		}
+	}
+
+	handle @health {
+		reverse_proxy typesense:8108
+	}
+
+	handle {
+		respond 404
+	}
+}

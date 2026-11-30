@@ -34,7 +34,7 @@
 </template>
 
 <script>
-import ES from '@/elasticsearch';
+import Search from '@/search';
 
 export default {
   props: {
@@ -51,8 +51,8 @@ export default {
   computed: {
     formatFacetKey() {
       return (value, aggregationKey) => {
-        if (ES.facetMap[aggregationKey].labels && ES.facetMap[aggregationKey].labels[value]) {
-          return ES.facetMap[aggregationKey].labels[value]
+        if (Search.facetMap[aggregationKey].labels && Search.facetMap[aggregationKey].labels[value]) {
+          return Search.facetMap[aggregationKey].labels[value]
         }
         return value;
       }

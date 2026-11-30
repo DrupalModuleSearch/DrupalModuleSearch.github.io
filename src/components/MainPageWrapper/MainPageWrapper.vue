@@ -12,16 +12,23 @@
         id="results"
         class="row"
       >
-        <p v-if="hits == null">
-          Lets do a search!
+        <p
+          v-if="searchError"
+          role="status"
+        >
+          {{ searchError }}
+        </p>
+        <p v-else-if="!searchInProgress && !hits.length">
+          No matching modules.
         </p>
         <DmsResult
           v-for="hit in hits"
           :hit="hit"
-          :key="hit._id"
+          :key="hit.id"
         />
         <DmsSpinner v-if="searchInProgress" />
         <InfiniteLoading
+          v-if="hasMore"
           @infinite="loadMore"
           :distance="240"
           :first-load="false"
@@ -42,6 +49,8 @@ export default {
       type: Array,
       default() { return [] },
     },
+    hasMore: { type: Boolean, default: false },
+    searchError: { type: String, default: '' },
     searchInProgress: {
       type: Boolean,
       default: false
