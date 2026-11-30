@@ -27,11 +27,18 @@ function project(nid, title, changed = '2020-01-01T00:00:00Z') {
   };
 }
 
-test('sync replays failed imports, resumes a bounded scan, and reconciles removals', async t => {
+test('sync resumes, replays failed imports, and reconciles each project type independently', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'drupal-sync-test-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
 
   let projects = [project(1, 'One'), project(2, 'Two'), project(3, 'Three')];
+  const theme = nid => ({
+    nid: String(nid), changed: '1577836800', type: 'project_theme', title: 'Theme ' + nid,
+    field_project_machine_name: 'theme_' + nid, taxonomy_vocabulary_44: { id: '7' },
+  });
+  let themes = [theme(10), theme(11), theme(12)];
+  let skippedTheme;
+  let termRequests = 0;
   let collectionExists = false;
   let authorFacet = true;
   let failImport = true;
@@ -57,6 +64,28 @@ test('sync replays failed imports, resumes a bounded scan, and reconciles remova
         links: eligible.length > limit ? { next: { href: url.href } } : {},
         included: [{ type: 'taxonomy_term--categories', id: 'cat', attributes: { name: 'Testing' } }],
       });
+    } else if (url.pathname === '/themes') {
+      const ids = url.searchParams.getAll('nid[]');
+      if (ids.length) {
+        reply({ self: url.href, list: themes.filter(item => ids.includes(item.nid)) });
+      } else {
+        const sorted = themes.filter(item => item.nid !== skippedTheme);
+        if (url.searchParams.get('direction') === 'DESC') {
+          sorted.sort((a, b) => Number(b.changed) - Number(a.changed));
+        }
+        const page = Number(url.searchParams.get('page'));
+        const limit = Number(url.searchParams.get('limit'));
+        const next = new URL(url);
+        next.searchParams.set('page', String(page + 1));
+        reply({
+          self: url.href,
+          list: sorted.slice(page * limit, (page + 1) * limit),
+          next: sorted.length > (page + 1) * limit ? next.href : undefined,
+        });
+      }
+    } else if (url.pathname === '/taxonomy_term.json') {
+      termRequests += 1;
+      reply({ self: url.href, list: [{ tid: '7', name: 'Actively maintained' }] });
     } else if (url.pathname === '/collections') {
       collectionExists = true;
       req.resume();
@@ -101,9 +130,11 @@ test('sync replays failed imports, resumes a bounded scan, and reconciles remova
   const origin = 'http://127.0.0.1:' + server.address().port;
 
   function sync(...args) {
-    return runNode(process.execPath, [script, ...args], { env: {
+    const kind = args.includes('--type') ? [] : ['--type', 'module'];
+    return runNode(process.execPath, [script, ...kind, ...args], { env: {
       ...process.env,
       DRUPAL_PROJECTS_URL: origin + '/projects',
+      DRUPAL_THEMES_URL: origin + '/themes',
       DRUPAL_PAGE_SIZE: '2',
       SYNC_DB: join(directory, 'state.sqlite'),
       TYPESENSE_URL: origin,
@@ -149,4 +180,28 @@ test('sync replays failed imports, resumes a bounded scan, and reconciles remova
   const rebuilt = await sync();
   assert.match(rebuilt.stdout, /Published 3 pending index changes/);
   assert.deepEqual([...indexed.keys()].sort(), ['1', '3', '4']);
+
+  const partialThemes = await sync('--type', 'theme', '--max-pages', '1');
+  assert.match(partialThemes.stdout, /Page limit reached for themes/);
+  assert.deepEqual([...indexed.keys()].sort(), ['1', '10', '11', '3', '4']);
+
+  const resumedThemes = await sync('--type', 'theme');
+  assert.match(resumedThemes.stdout, /Starting full scan from page 1/);
+  assert.equal(indexed.get('12').type, 'project_theme');
+  assert.equal(indexed.get('10').maintenance_status, 'Actively maintained');
+
+  themes = [themes[0], { ...themes[1], title: 'Theme 11 Updated', changed: String(Math.floor(Date.now() / 1000)) }];
+  const delta = await sync('--type', 'theme');
+  assert.match(delta.stdout, /Completed incremental scan/);
+  assert.equal(indexed.get('11').title, 'Theme 11 Updated');
+  assert.ok(indexed.has('12'));
+
+  skippedTheme = '10';
+  await sync('--type', 'theme', '--full');
+  assert.deepEqual([...indexed.keys()].sort(), ['1', '10', '11', '3', '4']);
+  assert.equal(termRequests, 4);
+
+  await sync('--full');
+  assert.ok(indexed.has('10'));
+  assert.ok(indexed.has('11'));
 });

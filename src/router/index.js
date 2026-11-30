@@ -1,17 +1,12 @@
-import { createWebHashHistory, createRouter } from "vue-router";
+import { createRouter, createWebHashHistory } from 'vue-router';
+import DrupalModuleSearch from '@/components/DrupalModuleSearch.vue';
+import { routeFacetKeys } from '@/search';
 
-import DrupalModuleSearch from '@/components/DrupalModuleSearch';
-import Search from '@/search';
+const pathParams = ['query', ...routeFacetKeys].map(key => ':' + key + '?').join('/');
 
-const pathParams = ['query'].concat(Search.routeFacetKeys).map((key) => `:${key}?`).join('/');
-export default new createRouter({
+export default createRouter({
   history: createWebHashHistory(),
   routes: [
-    {
-      path: `/${pathParams}`,
-      name: 'DrupalModuleSearch',
-      component: DrupalModuleSearch,
-      props: true,
-    },
+    { path: '/' + pathParams, name: 'search', component: DrupalModuleSearch },
   ],
 });
