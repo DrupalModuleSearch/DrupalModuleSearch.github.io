@@ -5,6 +5,9 @@ on:
     branches:
     - src
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,5 +33,4 @@ jobs:
       with:
         branch: master
         folder: 'dist'
-        ssh-key: ${{ secrets.DEPLOY_KEY }}
         clean: true
