@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { coreVersions, readUpdateFeed, releaseCompatibility } from './releases.mjs';
+import { coreVersions, fetchReleaseFeed, readUpdateFeed, releaseCompatibility } from './releases.mjs';
 
 const release = (version, requirement = '', terms = '') =>
   '<release><version>' + version + '</version><status>published</status>'
@@ -33,4 +33,13 @@ test('legacy release tags and escaped comparator constraints are supported', () 
   assert.deepEqual(releaseCompatibility(project, ['10.6.1', '11.3.9']), []);
   assert.deepEqual(releaseCompatibility(project, ['10.6.2', '11.4.1']), ['11.4.x', '10.6.x']);
   assert.throws(() => readUpdateFeed('<!DOCTYPE project><project/>'), /DOCTYPE/);
+});
+
+test('HTTP 200 missing histories are empty, while unexpected feeds still fail', async () => {
+  const missing = async () => new Response(
+    '<?xml version="1.0" encoding="utf-8"?><error>No release history available for preview_disable current.</error>',
+  );
+  assert.equal(await fetchReleaseFeed(missing, 'preview_disable'), null);
+  const unexpected = async () => new Response('<error>Maintenance in progress.</error>');
+  await assert.rejects(fetchReleaseFeed(unexpected, 'preview_disable'), /Unexpected Drupal release feed/);
 });

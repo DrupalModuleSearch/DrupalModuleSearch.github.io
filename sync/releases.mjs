@@ -21,6 +21,7 @@ export function readUpdateFeed(xml) {
     const { name, text } = stack.pop();
     const value = text.trim();
     if (path === 'project') project.valid = true;
+    if (path === 'error') project.error = value;
     if (stack.length === 1 && stack[0].name === 'project') {
       if (['short_name', 'project_status', 'supported_branches'].includes(name)) project[name] = value;
     }
@@ -86,6 +87,8 @@ export async function fetchReleaseFeed(request, name) {
     return null;
   }
   const result = readUpdateFeed(await response.text());
+  // Drupal also serves missing histories as an XML error with HTTP 200.
+  if (result.error === 'No release history available for ' + name + ' current.') return null;
   if (!result.valid || result.short_name !== name || !result.project_status) {
     throw new Error('Unexpected Drupal release feed for ' + name);
   }

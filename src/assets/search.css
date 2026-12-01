@@ -1,4 +1,5 @@
-:root {
+:root,
+[data-bs-theme="light"] {
   --ink: #152e32;
   --subtle: #4c6466;
   --accent: #075b55;
@@ -6,24 +7,77 @@
   --accent-light: #e0f1eb;
   --line: #dce7e3;
   --surface: #f7faf8;
+  --panel: #fff;
+  --description: #344c4e;
+  --control-border: #a4b9b4;
+  --control-focus: #408278;
+  --chip-border: #b5d7cc;
+  --chip-hover: #cde7de;
+  --badge-neutral-bg: #eef2f1;
+  --badge-neutral-fg: #425459;
+  --badge-revoked-bg: #fce8e4;
+  --badge-revoked-fg: #842f22;
+  --button-text: #fff;
+  --button-focus-rgb: 32, 123, 113;
+  --button-bg: #075b55;
+  --button-hover: #084941;
+  --link-rgb: 7, 91, 85;
+  --link-hover-rgb: 8, 73, 65;
   --bs-body-color: var(--ink);
   --bs-body-bg: var(--surface);
   --bs-link-color: var(--accent);
   --bs-link-hover-color: var(--accent-hover);
+  --bs-link-color-rgb: var(--link-rgb);
+  --bs-link-hover-color-rgb: var(--link-hover-rgb);
+}
+
+[data-bs-theme="dark"] {
+  --ink: #f8f8f2;
+  --subtle: #bfc3d8;
+  --accent: #bd93f9;
+  --accent-hover: #d8baff;
+  --accent-light: #44475a;
+  --line: #44475a;
+  --surface: #282a36;
+  --panel: #21222c;
+  --description: #dedfeb;
+  --control-border: #6272a4;
+  --control-focus: #bd93f9;
+  --chip-border: #6272a4;
+  --chip-hover: #51546c;
+  --badge-neutral-bg: #44475a;
+  --badge-neutral-fg: #f8f8f2;
+  --badge-revoked-bg: #4d2d3b;
+  --badge-revoked-fg: #ffb6cf;
+  --button-text: #21222c;
+  --button-focus-rgb: 189, 147, 249;
+  --button-bg: #bd93f9;
+  --button-hover: #d8baff;
+  --link-rgb: 189, 147, 249;
+  --link-hover-rgb: 216, 186, 255;
+  --bs-body-color: var(--ink);
+  --bs-body-bg: var(--surface);
+  --bs-link-color: var(--accent);
+  --bs-link-hover-color: var(--accent-hover);
+  --bs-link-color-rgb: var(--link-rgb);
+  --bs-link-hover-color-rgb: var(--link-hover-rgb);
 }
 
 .btn-primary {
-  --bs-btn-bg: var(--accent);
-  --bs-btn-border-color: var(--accent);
-  --bs-btn-hover-bg: var(--accent-hover);
-  --bs-btn-hover-border-color: var(--accent-hover);
-  --bs-btn-active-bg: var(--accent-hover);
-  --bs-btn-active-border-color: var(--accent-hover);
-  --bs-btn-focus-shadow-rgb: 32, 123, 113;
+  --bs-btn-color: var(--button-text);
+  --bs-btn-hover-color: var(--button-text);
+  --bs-btn-active-color: var(--button-text);
+  --bs-btn-bg: var(--button-bg);
+  --bs-btn-border-color: var(--button-bg);
+  --bs-btn-hover-bg: var(--button-hover);
+  --bs-btn-hover-border-color: var(--button-hover);
+  --bs-btn-active-bg: var(--button-hover);
+  --bs-btn-active-border-color: var(--button-hover);
+  --bs-btn-focus-shadow-rgb: var(--button-focus-rgb);
 }
 
 .site-width { max-width: 1120px; }
-.site-header { background: white; border-bottom: 1px solid var(--line); }
+.site-header { background: var(--panel); border-bottom: 1px solid var(--line); }
 .site-name {
   display: inline-flex;
   align-items: center;
@@ -46,13 +100,13 @@
 .search-form { display: flex; gap: .55rem; max-width: 780px; }
 .search-form .form-control {
   min-width: 0;
-  background: white;
-  border-color: #a4b9b4;
+  background: var(--panel);
+  border-color: var(--control-border);
   padding: .85rem 1rem;
 }
 .search-form .btn { padding-inline: 1.2rem; font-weight: 650; }
 .form-control:focus, .form-select:focus {
-  border-color: #408278;
+  border-color: var(--control-focus);
   box-shadow: 0 0 0 .2rem var(--accent-light);
 }
 
@@ -86,13 +140,17 @@
   font-size: .85rem;
   overflow-wrap: anywhere;
 }
-.facet-option .form-check-input { margin: .23rem 0 0; border-color: #829994; }
-.facet-option .form-check-input:checked { background-color: var(--accent); border-color: var(--accent); }
+.facet-option .form-check-input { margin: .23rem 0 0; border-color: var(--control-border); }
+.facet-option .form-check-input:checked { background-color: var(--button-bg); border-color: var(--button-bg); }
+[data-bs-theme="dark"] .facet-option .form-check-input:checked {
+  background-color: #7554a0;
+  border-color: #bd93f9;
+}
 .facet-count { color: var(--subtle); font-size: .78rem; font-variant-numeric: tabular-nums; }
 
 .results-toolbar { margin-bottom: .75rem; }
 .sort-control { display: flex; align-items: center; gap: .45rem; color: var(--subtle); font-size: .82rem; white-space: nowrap; }
-.sort-control .form-select { width: auto; background-color: white; font-size: .83rem; }
+.sort-control .form-select { width: auto; background-color: var(--panel); font-size: .83rem; }
 .mobile-filters { display: none; }
 .selected-facets,
 .project-meta,
@@ -107,17 +165,17 @@
 .filter-chip {
   background: var(--accent-light);
   color: var(--accent);
-  border: 1px solid #b5d7cc;
+  border: 1px solid var(--chip-border);
   border-radius: 2rem;
   padding: .25rem .65rem;
   font-size: .82rem;
   font-weight: 640;
 }
-.filter-chip:hover { background: #cde7de; }
+.filter-chip:hover { background: var(--chip-hover); }
 .filter-chip span { margin-left: .25rem; }
 
 .project-list {
-  background: white;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: .85rem;
 }
@@ -129,7 +187,7 @@
 .project-title a { color: var(--accent); text-decoration: none; }
 .project-title a:hover { color: var(--accent-hover); text-decoration: underline; }
 .package-name { color: var(--subtle); overflow-wrap: anywhere; }
-.project-description { color: #344c4e; margin: .4rem 0 .55rem; font-size: .9rem; max-width: 75ch; }
+.project-description { color: var(--description); margin: .4rem 0 .55rem; font-size: .9rem; max-width: 75ch; }
 .project-meta, .project-categories { margin: .45rem 0 0; color: var(--subtle); font-size: .77rem; }
 .project-meta li + li::before { content: '·'; margin-right: .5rem; }
 .project-categories li {
@@ -163,7 +221,7 @@
   overflow-y: auto;
   background: var(--surface);
 }
-.filter-dialog::backdrop { background: rgb(21 46 50 / 52%); }
+.filter-dialog::backdrop { background: rgb(0 0 0 / 52%); }
 .filter-dialog-actions { position: sticky; bottom: 0; background: var(--surface); padding-block: .8rem; }
 .filter-dialog-actions .btn { width: 100%; }
 
@@ -186,5 +244,5 @@
   margin: .35rem 0;
 }
 .facet-more { padding: .25rem 0; font-size: .8rem; }
-.project-badge-neutral { background: #eef2f1; color: #425459; }
-.project-badge-revoked { background: #fce8e4; color: #842f22; }
+.project-badge-neutral { background: var(--badge-neutral-bg); color: var(--badge-neutral-fg); }
+.project-badge-revoked { background: var(--badge-revoked-bg); color: var(--badge-revoked-fg); }
