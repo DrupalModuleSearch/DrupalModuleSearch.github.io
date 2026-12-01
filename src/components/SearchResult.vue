@@ -43,6 +43,9 @@ const excerpt = computed(() => {
       <li v-if="project.development_status">{{ project.development_status }}</li>
       <li v-if="project.author">By {{ project.author }}</li>
     </ul>
+    <ul v-if="project.compatibility?.length" class="project-categories" aria-label="Compatible Drupal versions">
+      <li v-for="version in project.compatibility" :key="version">Drupal {{ version }}</li>
+    </ul>
     <ul v-if="project.category?.length" class="project-categories" aria-label="Categories">
       <li v-for="category in project.category" :key="category">{{ category }}</li>
     </ul>

@@ -19,9 +19,24 @@ The first run reads Drupal.org’s public JSON:API for modules and its legacy RE
 
 Use `npm run sync -- --type theme` to seed or update only themes. `--type module` runs only modules. Without a type argument, the job syncs both feeds. `--max-pages` limits each selected feed independently. The theme feed provides status and advisory coverage but does not expose current install totals.
 
-Typesense stores its index in a named Docker volume. SQLite keeps the catalogue, scan cursor and pending index changes in `sync/data/sync.sqlite`. Rerun the sync to retry a failed import. If the Typesense collection is missing, the sync creates it and republishes the SQLite catalogue. Keep one SQLite file per Drupal endpoint and Typesense collection. The indexed Drupal core bounds describe project-level metadata. Release-specific compatibility is still open.
+Typesense stores its index in a named Docker volume. SQLite keeps the catalogue, scan cursor and pending index changes in `sync/data/sync.sqlite`. Rerun the sync to retry a failed import. If the Typesense collection is missing, the sync creates it and republishes the SQLite catalogue. Keep one SQLite file per Drupal endpoint and Typesense collection.
 
 Copy [sync/.env.example](sync/.env.example) to `sync/.env` to override defaults. When using that file, pass `--env-file sync/.env` to Docker Compose before `-f`. The default Typesense admin key is for the local loopback API only.
+
+## Drupal version filter
+
+Run this alongside the catalogue sync as a separate, non-overlapping job. Release indexing requires the npm dependencies (`npm ci --omit=dev` is sufficient on a sync-only host).
+
+```bash
+npm run sync -- --compatibility --max-projects 100
+npm run sync -- --compatibility --project gin --project pathauto
+```
+
+The worker checks releases serially and saves progress in the same SQLite file. Batches prioritise unchecked projects, then refresh old checks after 30 days, when the project changes, or when the set of eligible core releases changes. The default batch is 100 projects. The optional `--project` arguments recheck named projects directly.
+
+The filter matches projects with at least one published stable release from a supported project branch that matches a published stable Drupal core version in the displayed series. Releases marked insecure in Drupal's update feed are excluded. A match is evidence for some version in the series, and the filter does not check compatibility with a particular site's other dependencies. Missing or unsupported release data leaves the project unclassified.
+
+Once the index has sufficient coverage, set `TYPESENSE_COMPATIBILITY` to `true` in GitHub repository variables and rebuild Pages. For a local preview, set `VITE_TYPESENSE_COMPATIBILITY=true` before running Vite or building. A catalogue seeded only with project metadata can still use the frontend without the filter.
 
 ## Frontend on the LAN
 
@@ -46,4 +61,4 @@ Open `http://localhost:5173` or use the host’s LAN IP on the same port. Set `T
 
 For GitHub Pages, set the `TYPESENSE_URL` repository variable to the public HTTPS search endpoint. The workflow also accepts optional `TYPESENSE_COLLECTION` and `TYPESENSE_SEARCH_KEY` repository variables. The latter is bundled into the frontend and should only be a search-only key. The deploy step waits for the endpoint variable to be configured.
 
-Run the sync regression test with `node --test sync/sync.test.mjs`.
+Run the sync regression test with `node --test sync/*.test.mjs`.
