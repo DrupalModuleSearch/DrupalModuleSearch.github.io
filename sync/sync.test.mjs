@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -41,6 +42,7 @@ test('sync resumes, replays failed imports, and reconciles each project type ind
   let termRequests = 0;
   let collectionExists = false;
   let authorFacet = true;
+  let compatibilityFacet = false;
   let failImport = true;
   const indexed = new Map();
   const fetches = [];
@@ -102,7 +104,10 @@ test('sync resumes, replays failed imports, and reconciles each project type ind
         authorFacet = true;
         reply({});
       } else {
-        reply({ fields: [{ name: 'author', facet: authorFacet }] }, collectionExists ? 200 : 404);
+        reply({ fields: [
+          { name: 'author', facet: authorFacet },
+          ...(compatibilityFacet ? [{ name: 'compatibility', facet: true }] : []),
+        ] }, collectionExists ? 200 : 404);
       }
     } else if (url.pathname.endsWith('/documents/import')) {
       let body = '';
@@ -204,4 +209,29 @@ test('sync resumes, replays failed imports, and reconciles each project type ind
   await sync('--full');
   assert.ok(indexed.has('10'));
   assert.ok(indexed.has('11'));
+
+  const db = new DatabaseSync(join(directory, 'state.sqlite'));
+  db.prepare('INSERT INTO release_checks VALUES (?, ?, ?, ?)').run(1, '["11.4.x"]', 1, '[]');
+  db.close();
+  compatibilityFacet = true;
+  projects[0] = project(1, 'One Updated Again', new Date().toISOString());
+  await sync();
+  assert.equal(indexed.get('1').title, 'One Updated Again');
+  assert.deepEqual(indexed.get('1').compatibility, ['11.4.x']);
+
+  const sandbox = project(5, 'A sandbox', new Date().toISOString());
+  sandbox.attributes.field_project_machine_name = '5';
+  projects.push(sandbox);
+  await sync();
+  assert.equal(indexed.get('5').url, 'https://www.drupal.org/node/5');
+
+  const oldLink = { ...indexed.get('5'), url: 'https://www.drupal.org/project/5' };
+  const legacyDb = new DatabaseSync(join(directory, 'state.sqlite'));
+  legacyDb.prepare('UPDATE projects SET document = ? WHERE nid = 5').run(JSON.stringify(oldLink));
+  legacyDb.prepare("DELETE FROM settings WHERE key = 'sandbox-links-v1'").run();
+  legacyDb.close();
+  indexed.set('5', oldLink);
+  const repaired = await sync();
+  assert.match(repaired.stdout, /Published 1 pending index changes/);
+  assert.equal(indexed.get('5').url, 'https://www.drupal.org/node/5');
 });

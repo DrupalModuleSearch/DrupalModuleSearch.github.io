@@ -1,22 +1,49 @@
 <script setup>
-import { ref } from 'vue';
-import { facetLabel } from '@/search';
+import { ref, watch } from 'vue';
+import { facetLabel, searchFacetValues } from '@/search';
 
 const props = defineProps({
   facets: { type: Array, required: true },
   filters: { type: Object, required: true },
   expanded: { type: Object, required: true },
+  query: { type: String, required: true },
 });
 
 defineEmits(['toggle', 'toggle-group']);
 
 const more = ref({});
+const facetTerms = ref({ author: '', category: '' });
+const matches = ref({});
+const lookupLabels = { author: 'Search authors', category: 'Search categories' };
+
+watch([() => props.query, () => props.filters, facetTerms], (_, _previous, onCleanup) => {
+  const controller = new AbortController();
+  const terms = Object.entries(facetTerms.value).filter(([, value]) => value.trim());
+  matches.value = {};
+  const timer = setTimeout(async () => {
+    await Promise.all(terms.map(async ([key, value]) => {
+      try {
+        const items = await searchFacetValues({
+          key, term: value.trim(), query: props.query, filters: props.filters, signal: controller.signal,
+        });
+        if (!controller.signal.aborted) matches.value[key] = { items };
+      } catch {
+        if (!controller.signal.aborted) matches.value[key] = { error: true };
+      }
+    }));
+  }, 250);
+  onCleanup(() => {
+    clearTimeout(timer);
+    controller.abort();
+  });
+}, { deep: true });
 
 function isOpen(key) {
-  return props.expanded[key] ?? (key === 'category' || Boolean(props.filters[key]?.length));
+  return props.expanded[key] ?? (key === 'category' || key === 'compatibility' || Boolean(props.filters[key]?.length));
 }
 
 function visibleItems(facet) {
+  if (facetTerms.value[facet.key]?.trim()) return matches.value[facet.key]?.items || [];
   if (more.value[facet.key]) return facet.items;
   const limit = facet.key === 'category' ? 12 : 10;
   return facet.items.filter((item, index) => index < limit || props.filters[facet.key]?.includes(item.value));
@@ -33,11 +60,26 @@ function visibleItems(facet) {
     :open="isOpen(facet.key)"
   >
     <summary @click.prevent="$emit('toggle-group', facet.key, !isOpen(facet.key))">{{ facet.title }}</summary>
+    <p v-if="facet.key === 'compatibility'" class="filter-help">
+      At least one eligible stable release for the selected Drupal series. Coverage is still being indexed.
+    </p>
     <a
       v-if="facet.key === 'security_coverage'"
       class="filter-help"
       href="https://www.drupal.org/drupal-security-team/security-advisory-process-and-permissions-policy"
     >How Drupal advisory coverage works</a>
+    <input
+      v-if="lookupLabels[facet.key]"
+      v-model="facetTerms[facet.key]"
+      class="form-control form-control-sm my-2"
+      type="search"
+      :aria-label="lookupLabels[facet.key]"
+      :placeholder="lookupLabels[facet.key]"
+    >
+    <p v-if="facetTerms[facet.key]?.trim() && !visibleItems(facet).length" class="filter-help" role="status">
+      {{ matches[facet.key]?.error ? 'Could not search these filters.' :
+        matches[facet.key] ? 'No matching filter values.' : 'Searching filters…' }}
+    </p>
     <label v-for="item in visibleItems(facet)" :key="item.value" class="facet-option">
       <input
         class="form-check-input"
@@ -49,7 +91,7 @@ function visibleItems(facet) {
       <span v-if="item.count !== null" class="facet-count">{{ item.count.toLocaleString() }}</span>
     </label>
     <button
-      v-if="more[facet.key] || visibleItems(facet).length < facet.items.length"
+      v-if="!facetTerms[facet.key]?.trim() && (more[facet.key] || visibleItems(facet).length < facet.items.length)"
       type="button"
       class="btn btn-link facet-more"
       @click="more[facet.key] = !more[facet.key]"

@@ -44,7 +44,9 @@ function projectDocument(project, included, type, relationships) {
     type,
     title: a.title,
     project_machine_name: a.field_project_machine_name,
-    url: 'https://www.drupal.org/project/' + encodeURIComponent(a.field_project_machine_name),
+    url: a.field_project_machine_name === String(nid)
+      ? 'https://www.drupal.org/node/' + nid
+      : 'https://www.drupal.org/project/' + encodeURIComponent(a.field_project_machine_name),
     description: plainText(a.body?.value ?? a.body?.summary ?? ''),
     changed: Math.floor(changed / 1000),
     active_installs: a.field_active_installs_total ?? 0,

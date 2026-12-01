@@ -30,6 +30,7 @@ jobs:
       env:
         VITE_TYPESENSE_URL: ${{ vars.TYPESENSE_URL }}
         VITE_TYPESENSE_COLLECTION: ${{ vars.TYPESENSE_COLLECTION }}
+        VITE_TYPESENSE_COMPATIBILITY: ${{ vars.TYPESENSE_COMPATIBILITY }}
         VITE_TYPESENSE_SEARCH_KEY: ${{ vars.TYPESENSE_SEARCH_KEY }}
     - name: Deploy
       if: ${{ github.event_name == 'push' && vars.TYPESENSE_URL != '' }}

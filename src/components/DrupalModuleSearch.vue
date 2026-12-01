@@ -182,6 +182,7 @@ onUnmounted(() => clearTimeout(debounce));
           :facets="facets"
           :filters="filters"
           :expanded="expandedFacets"
+          :query="query"
           @toggle="toggleFilter"
           @toggle-group="toggleFacetGroup"
         />
@@ -245,6 +246,7 @@ onUnmounted(() => clearTimeout(debounce));
       :facets="facets"
       :filters="filters"
       :expanded="expandedFacets"
+      :query="query"
       @toggle="toggleFilter"
       @toggle-group="toggleFacetGroup"
     />
