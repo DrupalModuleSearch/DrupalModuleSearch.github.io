@@ -25,7 +25,9 @@ Copy [sync/.env.example](sync/.env.example) to `sync/.env` to override defaults.
 
 ## Drupal version filter
 
-Run this alongside the catalogue sync as a separate, non-overlapping job. Release indexing requires the npm dependencies (`npm ci --omit=dev` is sufficient on a sync-only host).
+Run `npm ci --omit=dev` once on the sync host, then `npm run fullSync` to reconcile the catalogue and fill or refresh both enrichment datasets. The first full enrichment makes many upstream requests and can take hours. After an interruption during enrichment, rerun `npm run fullSync` with the same SQLite file to resume from the saved phase. The nightly incremental command can remain `npm run sync`.
+
+For bounded checks or targeted refreshes:
 
 ```bash
 npm run sync -- --compatibility --max-projects 100
@@ -36,7 +38,18 @@ The worker checks releases serially and saves progress in the same SQLite file. 
 
 The filter matches projects with at least one published stable release from a supported project branch that matches a published stable Drupal core version in the displayed series. Releases marked insecure in Drupal's update feed are excluded. A match is evidence for some version in the series, and the filter does not check compatibility with a particular site's other dependencies. Missing or unsupported release data leaves the project unclassified.
 
-Once the index has sufficient coverage, set `TYPESENSE_COMPATIBILITY` to `true` in GitHub repository variables and rebuild Pages. For a local preview, set `VITE_TYPESENSE_COMPATIBILITY=true` before running Vite or building. A catalogue seeded only with project metadata can still use the frontend without the filter.
+The version facet appears automatically once the search index has matching releases.
+
+## Ecosystem and maintainer facets
+
+```bash
+npm run sync -- --metadata --max-projects 100
+npm run sync -- --metadata --project gin --project pathauto
+```
+
+Full sync includes this enrichment. The commands above run it independently for partial or targeted refreshes. The worker saves ecosystem relationships and Drupal.org-listed maintainers in the same SQLite catalogue. Ecosystem titles come from batched project lookups; maintainer lookups run serially. Unchecked projects are prioritised, then records are refreshed when projects change or checks are 30 days old. Keep this job from overlapping with other sync modes.
+
+Ecosystem and Maintainers appear automatically when the index contains their values.
 
 ## Frontend on the LAN
 
