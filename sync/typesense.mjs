@@ -1,5 +1,9 @@
 const compatibilityField = { name: 'compatibility', type: 'string[]', optional: true, facet: true };
 
+const metadataFields = ['ecosystem', 'maintainers'].map(name => (
+  { name, type: 'string[]', optional: true, facet: true }
+));
+
 const fields = [
   { name: 'title', type: 'string' },
   { name: 'project_machine_name', type: 'string' },
@@ -30,7 +34,11 @@ export function createSearchIndex(request, host, apiKey, collection) {
   }
 
   return {
-    async ensureExists(beforeCreate, withCompatibility = false) {
+    async ensureExists(beforeCreate, withCompatibility = false, withMetadata = false) {
+      const additions = [
+        ...(withCompatibility ? [compatibilityField] : []),
+        ...(withMetadata ? metadataFields : []),
+      ];
       const existing = await send(collectionPath, {}, [404]);
       if (existing.status !== 404) {
         const schema = await existing.json();
@@ -38,9 +46,7 @@ export function createSearchIndex(request, host, apiKey, collection) {
         const changes = author && !author.facet
           ? [{ name: 'author', drop: true }, fields.find(field => field.name === 'author')]
           : [];
-        if (withCompatibility && !schema.fields?.some(field => field.name === compatibilityField.name)) {
-          changes.push(compatibilityField);
-        }
+        changes.push(...additions.filter(added => !schema.fields?.some(field => field.name === added.name)));
         if (changes.length) {
           const updated = await send(collectionPath, {
             method: 'PATCH',
@@ -59,7 +65,7 @@ export function createSearchIndex(request, host, apiKey, collection) {
       const created = await send('/collections', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: collection, fields: withCompatibility ? [...fields, compatibilityField] : fields, default_sorting_field: 'active_installs' }),
+        body: JSON.stringify({ name: collection, fields: [...fields, ...additions], default_sorting_field: 'active_installs' }),
       }, [409]);
       await created.body?.cancel();
     },

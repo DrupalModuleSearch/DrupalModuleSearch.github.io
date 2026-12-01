@@ -1,7 +1,5 @@
-const versionFilterEnabled = import.meta.env.VITE_TYPESENSE_COMPATIBILITY === 'true';
-
 export const facetMap = {
-  ...(versionFilterEnabled ? { compatibility: { title: 'Drupal version' } } : {}),
+  compatibility: { title: 'Drupal version' },
   category: { title: 'Categories' },
   maintenance_status: { title: 'Maintenance status' },
   development_status: { title: 'Development status' },
@@ -10,13 +8,15 @@ export const facetMap = {
     labels: { covered: 'Covered', 'not-covered': 'Not covered', revoked: 'Coverage revoked' },
   },
   author: { title: 'Authors' },
+  ecosystem: { title: 'Ecosystem' },
+  maintainers: { title: 'Maintainers' },
   type: { title: 'Project type', labels: { project_module: 'Module', project_theme: 'Theme' } },
 };
 
 // Preserve positional hash links created by the earlier frontend.
 export const routeFacetKeys = [
   'type', 'compatibility', 'project_type', 'category', 'maintenance_status',
-  'development_status', 'author', 'security_coverage',
+  'development_status', 'author', 'security_coverage', 'ecosystem', 'maintainers',
 ];
 export const pageLength = 18;
 
@@ -63,6 +63,7 @@ function searchParams(query) {
     text_match_type: 'max_weight',
     highlight_fields: 'none',
     max_facet_values: '30',
+    validate_field_names: 'false',
   });
 }
 
@@ -109,6 +110,9 @@ export async function searchProjects({ query, filters, page, sort, signal }) {
   const counts = new Map(filteredCounts);
   for (const { facet_counts: groups } of alternatives) {
     for (const group of groups) counts.set(group.field_name, group.counts);
+  }
+  if (found && Object.keys(filters).some(key => filters[key]?.length && !counts.has(key))) {
+    throw new Error('The search index has no data for one of the selected filters.');
   }
   return {
     hits: hits.map(hit => hit.document),

@@ -43,6 +43,7 @@ test('sync resumes, replays failed imports, and reconciles each project type ind
   let collectionExists = false;
   let authorFacet = true;
   let compatibilityFacet = false;
+  let metadataFacets = false;
   let failImport = true;
   const indexed = new Map();
   const fetches = [];
@@ -107,6 +108,7 @@ test('sync resumes, replays failed imports, and reconciles each project type ind
         reply({ fields: [
           { name: 'author', facet: authorFacet },
           ...(compatibilityFacet ? [{ name: 'compatibility', facet: true }] : []),
+          ...(metadataFacets ? [{ name: 'ecosystem', facet: true }, { name: 'maintainers', facet: true }] : []),
         ] }, collectionExists ? 200 : 404);
       }
     } else if (url.pathname.endsWith('/documents/import')) {
@@ -212,12 +214,16 @@ test('sync resumes, replays failed imports, and reconciles each project type ind
 
   const db = new DatabaseSync(join(directory, 'state.sqlite'));
   db.prepare('INSERT INTO release_checks VALUES (?, ?, ?, ?)').run(1, '["11.4.x"]', 1, '[]');
+  db.prepare('INSERT INTO project_details VALUES (?, ?, ?)').run(1, '{"ecosystem":["Example"],"maintainers":["Ada"]}', 1);
   db.close();
   compatibilityFacet = true;
+  metadataFacets = true;
   projects[0] = project(1, 'One Updated Again', new Date().toISOString());
   await sync();
   assert.equal(indexed.get('1').title, 'One Updated Again');
   assert.deepEqual(indexed.get('1').compatibility, ['11.4.x']);
+  assert.deepEqual(indexed.get('1').ecosystem, ['Example']);
+  assert.deepEqual(indexed.get('1').maintainers, ['Ada']);
 
   const sandbox = project(5, 'A sandbox', new Date().toISOString());
   sandbox.attributes.field_project_machine_name = '5';
@@ -234,4 +240,42 @@ test('sync resumes, replays failed imports, and reconciles each project type ind
   const repaired = await sync();
   assert.match(repaired.stdout, /Published 1 pending index changes/);
   assert.equal(indexed.get('5').url, 'https://www.drupal.org/node/5');
+
+  projects[0].attributes.field_project_has_releases = true;
+  const mockFetch = `
+    const fetchOriginal = globalThis.fetch;
+    globalThis.fetch = (input, options) => {
+      const url = new URL(input);
+      if (url.hostname === 'updates.drupal.org') {
+        const name = url.pathname.split('/')[2];
+        const version = name === 'drupal' ? '11.4.1' : '1.0.0';
+        const branch = name === 'drupal' ? '11.4.' : '1.0.';
+        return Promise.resolve(new Response('<project><short_name>' + name + '</short_name>'
+          + '<project_status>published</project_status><supported_branches>' + branch + '</supported_branches>'
+          + '<releases><release><version>' + version + '</version><status>published</status>'
+          + '<core_compatibility>^11.4</core_compatibility></release></releases></project>'));
+      }
+      if (url.pathname === '/api-d7/node.json') return Promise.resolve(Response.json({list: []}));
+      if (url.pathname.endsWith('/maintainers.json')) return Promise.resolve(Response.json({1:{name:'Full sync maintainer'}}));
+      return fetchOriginal(input, options);
+    };
+  `;
+  const enriched = await runNode(process.execPath, [script, '--full'], { env: {
+    ...process.env,
+    NODE_OPTIONS: '--import=data:text/javascript,' + encodeURIComponent(mockFetch),
+    DRUPAL_PROJECTS_URL: origin + '/projects',
+    DRUPAL_THEMES_URL: origin + '/themes',
+    DRUPAL_PAGE_SIZE: '2',
+    SYNC_DB: join(directory, 'state.sqlite'),
+    TYPESENSE_URL: origin,
+    TYPESENSE_API_KEY: 'test-key',
+    TYPESENSE_COLLECTION: 'modules',
+  } });
+  assert.match(enriched.stdout, /Checked .* release feeds/);
+  assert.match(enriched.stdout, /Checked .* projects/);
+  assert.deepEqual(indexed.get('1').compatibility, ['11.4.x']);
+  assert.deepEqual(indexed.get('1').maintainers, ['Full sync maintainer']);
+  const finishedDb = new DatabaseSync(join(directory, 'state.sqlite'), { readOnly: true });
+  assert.equal(finishedDb.prepare("SELECT value FROM settings WHERE key = 'full-enrichment-phase'").get(), undefined);
+  finishedDb.close();
 });

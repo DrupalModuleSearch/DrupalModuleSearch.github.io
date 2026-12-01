@@ -211,7 +211,9 @@ export function createThemeSource(request, endpoint) {
       const url = themeUrl(endpoint, { limit: ids.length });
       for (const id of ids) url.searchParams.append('nid[]', String(id));
       const { list, next } = await legacyList(request, url);
-      if (next || list.some(node => node.type !== 'project_theme' || !ids.includes(Number(node.nid)))) {
+      const returned = new Set(list.map(node => Number(node.nid)));
+      if (returned.size !== list.length || (next && returned.size !== ids.length) ||
+          list.some(node => node.type !== 'project_theme' || !ids.includes(Number(node.nid)))) {
         throw new Error('Drupal returned an invalid theme reconciliation result');
       }
       return list.map(node => Number(node.nid));

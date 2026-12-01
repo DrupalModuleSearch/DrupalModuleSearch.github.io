@@ -46,6 +46,9 @@ const excerpt = computed(() => {
     <ul v-if="project.compatibility?.length" class="project-categories" aria-label="Compatible Drupal versions">
       <li v-for="version in project.compatibility" :key="version">Drupal {{ version }}</li>
     </ul>
+    <ul v-if="project.ecosystem?.length" class="project-categories" aria-label="Ecosystem">
+      <li v-for="name in project.ecosystem" :key="name">{{ name }}</li>
+    </ul>
     <ul v-if="project.category?.length" class="project-categories" aria-label="Categories">
       <li v-for="category in project.category" :key="category">{{ category }}</li>
     </ul>

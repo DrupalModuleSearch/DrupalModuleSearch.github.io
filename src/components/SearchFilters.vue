@@ -12,9 +12,12 @@ const props = defineProps({
 defineEmits(['toggle', 'toggle-group']);
 
 const more = ref({});
-const facetTerms = ref({ author: '', category: '' });
+const facetTerms = ref({ author: '', category: '', ecosystem: '', maintainers: '' });
 const matches = ref({});
-const lookupLabels = { author: 'Search authors', category: 'Search categories' };
+const lookupLabels = {
+  author: 'Search authors', category: 'Search categories',
+  ecosystem: 'Search ecosystems', maintainers: 'Search maintainers',
+};
 
 watch([() => props.query, () => props.filters, facetTerms], (_, _previous, onCleanup) => {
   const controller = new AbortController();
@@ -61,13 +64,15 @@ function visibleItems(facet) {
   >
     <summary @click.prevent="$emit('toggle-group', facet.key, !isOpen(facet.key))">{{ facet.title }}</summary>
     <p v-if="facet.key === 'compatibility'" class="filter-help">
-      At least one eligible stable release for the selected Drupal series. Coverage is still being indexed.
+      At least one eligible stable release for the selected Drupal series. Results reflect the releases indexed so far.
     </p>
     <a
       v-if="facet.key === 'security_coverage'"
       class="filter-help"
       href="https://www.drupal.org/drupal-security-team/security-advisory-process-and-permissions-policy"
     >How Drupal advisory coverage works</a>
+    <p v-if="facet.key === 'ecosystem'" class="filter-help">Related projects listed on Drupal.org.</p>
+    <p v-if="facet.key === 'maintainers'" class="filter-help">People listed as project maintainers on Drupal.org.</p>
     <input
       v-if="lookupLabels[facet.key]"
       v-model="facetTerms[facet.key]"

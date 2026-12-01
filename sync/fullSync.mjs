@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 
 import { createThemeSource, fetchProjects } from './drupal.mjs';
 import { request } from './http.mjs';
+import { fetchEcosystems, fetchMaintainers } from './project-metadata.mjs';
 import { createSearchIndex } from './typesense.mjs';
 
 const overlapSeconds = 300;
@@ -72,7 +73,8 @@ async function synchronize(db, config, options) {
     'CREATE INDEX IF NOT EXISTS projects_pending ON projects (nid) WHERE pending = 1;' +
     'CREATE TABLE IF NOT EXISTS release_checks (' +
     '  nid INTEGER PRIMARY KEY, compatibility TEXT NOT NULL, checked INTEGER NOT NULL, core_versions TEXT NOT NULL' +
-    ');',
+    ');' +
+    'CREATE TABLE IF NOT EXISTS project_details (nid INTEGER PRIMARY KEY, details TEXT NOT NULL, checked INTEGER NOT NULL);',
   );
   const getSetting = db.prepare('SELECT value FROM settings WHERE key = ?');
   const setSetting = db.prepare(
@@ -103,10 +105,10 @@ async function synchronize(db, config, options) {
   }
 
   const sources = [];
-  if (!options.compatibility && options.kind !== 'theme') {
+  if (!options.compatibility && !options.metadata && options.kind !== 'theme') {
     sources.push({ type: 'project_module', endpoint: config.endpoint, prefix: '', label: 'modules' });
   }
-  if (!options.compatibility && (options.kind === 'theme' || (options.kind === 'all' && config.includeThemes))) {
+  if (!options.compatibility && !options.metadata && (options.kind === 'theme' || (options.kind === 'all' && config.includeThemes))) {
     const stored = getSetting.get('theme.endpoint')?.value;
     if (stored && stored !== config.themeEndpoint.href) {
       throw new Error('This SQLite file belongs to a different Drupal theme endpoint. Use a different SYNC_DB.');
@@ -123,15 +125,21 @@ async function synchronize(db, config, options) {
   }
 
   const index = createSearchIndex(request, config.host, config.apiKey, config.collection);
-  const withCompatibility = options.compatibility || Boolean(db.prepare('SELECT 1 FROM release_checks LIMIT 1').get());
-  await index.ensureExists(() => db.exec('UPDATE projects SET pending = 1 WHERE document IS NOT NULL'), withCompatibility);
+  const withCompatibility = options.compatibility || options.fullEnrichment || Boolean(db.prepare('SELECT 1 FROM release_checks LIMIT 1').get());
+  const withMetadata = options.metadata || options.fullEnrichment || Boolean(db.prepare('SELECT 1 FROM project_details LIMIT 1').get());
+  await index.ensureExists(
+    () => db.exec('UPDATE projects SET pending = 1 WHERE document IS NOT NULL'),
+    withCompatibility,
+    withMetadata,
+  );
 
   const pending = db.prepare(
-    'SELECT projects.nid, projects.document, release_checks.compatibility FROM projects ' +
-    'LEFT JOIN release_checks USING(nid) WHERE projects.pending = 1 ORDER BY projects.nid LIMIT ?',
+    'SELECT projects.nid, projects.document, release_checks.compatibility, project_details.details FROM projects ' +
+    'LEFT JOIN release_checks USING(nid) LEFT JOIN project_details USING(nid) WHERE projects.pending = 1 ORDER BY projects.nid LIMIT ?',
   );
   const markPublished = db.prepare('UPDATE projects SET pending = 0 WHERE nid = ?');
   const removeTombstone = db.prepare('DELETE FROM projects WHERE nid = ?');
+  const removeDetails = db.prepare('DELETE FROM project_details WHERE nid = ?');
   const removeReleaseCheck = db.prepare('DELETE FROM release_checks WHERE nid = ?');
   const saveProject = db.prepare(
     'INSERT INTO projects (nid, document, seen_run, pending, project_type) VALUES (?, ?, ?, 1, ?) ' +
@@ -145,16 +153,17 @@ async function synchronize(db, config, options) {
     let count = 0;
     for (let rows = pending.all(publishBatchSize); rows.length; rows = pending.all(publishBatchSize)) {
       await index.publish(rows.map(row => {
-        if (!row.document || row.compatibility === null) return row;
-        return {
-          ...row,
-          document: JSON.stringify({ ...JSON.parse(row.document), compatibility: JSON.parse(row.compatibility) }),
-        };
+        if (!row.document || (row.compatibility === null && row.details === null)) return row;
+        const document = JSON.parse(row.document);
+        if (row.compatibility !== null) document.compatibility = JSON.parse(row.compatibility);
+        if (row.details !== null) Object.assign(document, JSON.parse(row.details));
+        return { ...row, document: JSON.stringify(document) };
       }));
       transaction(db, () => {
         for (const row of rows) {
           if (row.document === null) {
             removeReleaseCheck.run(row.nid);
+            removeDetails.run(row.nid);
             removeTombstone.run(row.nid);
           } else markPublished.run(row.nid);
         }
@@ -167,7 +176,7 @@ async function synchronize(db, config, options) {
   const replayed = await publishPending();
   if (replayed) console.log('Published ' + replayed + ' pending index changes.');
 
-  if (options.compatibility) {
+  async function syncCompatibility() {
     const { coreVersions, fetchReleaseFeed, releaseCompatibility } = await import('./releases.mjs');
     const versions = coreVersions(await fetchReleaseFeed(request, 'drupal') || {});
     if (!versions.length) throw new Error('Drupal core release feed returned no eligible stable versions');
@@ -180,37 +189,103 @@ async function synchronize(db, config, options) {
       "(? OR (json_extract(document, '$.has_releases') = 1 AND " +
       "(checked IS NULL OR checked < ? OR core_versions <> ? OR " +
       "json_extract(document, '$.changed') > checked))) " +
-      "AND (? IS NULL OR name = ?) ORDER BY " +
+      "AND (? IS NULL OR name = ?) AND (? OR checked IS NULL OR checked < ?) ORDER BY " +
       "COALESCE(checked, 0), json_extract(document, '$.active_installs') DESC, projects.nid LIMIT ?",
     );
-    const rows = options.projects.length
-      ? options.projects.flatMap(name => {
-        const row = candidates.get(1, cutoff, signature, name, name, 1);
+    const getBatch = () => options.projects.length
+      ? options.projects.map(name => {
+        const row = candidates.get(1, cutoff, signature, name, name, 1, now, 1);
         if (!row) throw new Error('Project is missing from SQLite: ' + name);
-        return [row];
+        return row;
       })
-      : candidates.all(0, cutoff, signature, null, null, options.maxProjects);
+      : candidates.all(0, cutoff, signature, null, null, 0, now, options.maxProjects);
     const saveReleaseCheck = db.prepare(
       'INSERT INTO release_checks VALUES (?, ?, ?, ?) ON CONFLICT(nid) DO UPDATE SET ' +
       'compatibility = excluded.compatibility, checked = excluded.checked, core_versions = excluded.core_versions',
     );
     const queue = db.prepare('UPDATE projects SET pending = 1 WHERE nid = ?');
-    let published = 0;
-    for (const [position, row] of rows.entries()) {
-      const feed = await fetchReleaseFeed(request, row.name);
-      const compatibility = JSON.stringify(feed ? releaseCompatibility(feed, versions) : []);
-      transaction(db, () => {
-        saveReleaseCheck.run(row.nid, compatibility, now, signature);
-        if (compatibility !== row.compatibility) queue.run(row.nid);
-      });
-      if ((position + 1) % publishBatchSize === 0) published += await publishPending();
+    for (let rows = getBatch(); rows.length; rows = options.fullEnrichment ? getBatch() : []) {
+      let published = 0;
+      for (const [position, row] of rows.entries()) {
+        const feed = await fetchReleaseFeed(request, row.name);
+        const compatibility = JSON.stringify(feed ? releaseCompatibility(feed, versions) : []);
+        transaction(db, () => {
+          saveReleaseCheck.run(row.nid, compatibility, now, signature);
+          if (compatibility !== row.compatibility) queue.run(row.nid);
+        });
+        if ((position + 1) % publishBatchSize === 0) published += await publishPending();
+      }
+      published += await publishPending();
+      console.log('Checked ' + rows.length + ' release feeds. Published ' + published + ' compatibility updates.');
     }
-    published += await publishPending();
-    console.log('Checked ' + rows.length + ' release feeds. Published ' + published + ' compatibility updates.');
+  }
+
+  async function syncMetadata() {
+    const now = Math.floor(Date.now() / 1000);
+    const candidates = db.prepare(`
+      SELECT projects.nid, json_extract(document, '$.project_machine_name') AS name, details
+      FROM projects LEFT JOIN project_details USING(nid)
+      WHERE document IS NOT NULL
+        AND (? OR checked IS NULL OR checked < ? OR json_extract(document, '$.changed') > checked)
+        AND (? IS NULL OR name = ?) AND (? OR checked IS NULL OR checked < ?)
+      ORDER BY COALESCE(checked, 0), json_extract(document, '$.active_installs') DESC, projects.nid
+      LIMIT ?
+    `);
+    const cutoff = now - 30 * 86400;
+    const getBatch = () => options.projects.length
+      ? options.projects.map(name => {
+        const row = candidates.get(1, cutoff, name, name, 1, now, 1);
+        if (!row) throw new Error('Project is missing from SQLite: ' + name);
+        return row;
+      })
+      : candidates.all(0, cutoff, null, null, 0, now, options.maxProjects);
+    const save = db.prepare(
+      'INSERT INTO project_details VALUES (?, ?, ?) ON CONFLICT(nid) DO UPDATE SET ' +
+      'details = excluded.details, checked = excluded.checked',
+    );
+    const queue = db.prepare('UPDATE projects SET pending = 1 WHERE nid = ?');
+    for (let rows = getBatch(); rows.length; rows = options.fullEnrichment ? getBatch() : []) {
+      let published = 0;
+      for (let offset = 0; offset < rows.length; offset += 50) {
+        const batch = rows.slice(offset, offset + 50);
+        const ecosystems = await fetchEcosystems(request, batch.map(row => row.nid));
+        for (const row of batch) {
+          const ecosystem = ecosystems.get(row.nid) ?? JSON.parse(row.details || '{}').ecosystem ?? [];
+          const maintainers = await fetchMaintainers(request, row);
+          const details = JSON.stringify({ ecosystem, maintainers });
+          transaction(db, () => {
+            save.run(row.nid, details, now);
+            if (details !== row.details) queue.run(row.nid);
+          });
+        }
+        published += await publishPending();
+      }
+      console.log('Checked ' + rows.length + ' projects. Published ' + published + ' ecosystem and maintainer updates.');
+    }
+  }
+
+  if (options.compatibility) {
+    await syncCompatibility();
+    return;
+  }
+  if (options.metadata) {
+    await syncMetadata();
     return;
   }
 
-  for (const source of sources) await scanSource(source);
+  const phase = options.fullEnrichment && getSetting.get('full-enrichment-phase')?.value;
+  if (!phase) {
+    for (const source of sources) await scanSource(source);
+    if (options.fullEnrichment) setSetting.run('full-enrichment-phase', 'compatibility');
+  }
+  if (options.fullEnrichment) {
+    if (phase !== 'metadata') {
+      await syncCompatibility();
+      setSetting.run('full-enrichment-phase', 'metadata');
+    }
+    await syncMetadata();
+    db.prepare('DELETE FROM settings WHERE key = ?').run('full-enrichment-phase');
+  }
 
   async function scanSource(source) {
     const lastSuccess = Number(getSetting.get(source.prefix + 'checkpoint')?.value ?? 0);
@@ -296,6 +371,7 @@ async function main() {
     full: { type: 'boolean' },
     type: { type: 'string' },
     compatibility: { type: 'boolean' },
+    metadata: { type: 'boolean' },
     project: { type: 'string', multiple: true },
     'max-projects': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
@@ -303,7 +379,7 @@ async function main() {
   if (values.help) {
     console.log('Usage: npm run sync -- [--full] [--max-pages N] [--type module|theme|all]\n' +
       'First run scans the catalogue. Later runs fetch changed projects. --full reconciles removals.\n' +
-      'npm run sync -- --compatibility [--max-projects N | --project NAME ...]');
+      'npm run sync -- (--compatibility | --metadata) [--max-projects N | --project NAME ...]');
     return;
   }
 
@@ -314,16 +390,19 @@ async function main() {
   if (!['module', 'theme', 'all'].includes(kind)) throw new Error('--type must be module, theme, or all');
   const projects = [...new Set(values.project ?? [])];
   const compatibility = Boolean(values.compatibility);
-  if (!compatibility && (projects.length || values['max-projects'] !== undefined)) {
-    throw new Error('--project and --max-projects require --compatibility');
+  const metadata = Boolean(values.metadata);
+  if (compatibility && metadata) throw new Error('Choose --compatibility or --metadata');
+  if (!compatibility && !metadata && (projects.length || values['max-projects'] !== undefined)) {
+    throw new Error('--project and --max-projects require --compatibility or --metadata');
   }
-  if (compatibility && (values.full || values.type || values['max-pages'])) {
-    throw new Error('--compatibility runs separately from the catalogue scan');
+  if ((compatibility || metadata) && (values.full || values.type || values['max-pages'])) {
+    throw new Error('Metadata and compatibility jobs run separately from the catalogue scan');
   }
   if (projects.length && values['max-projects'] !== undefined) {
     throw new Error('Choose --project or --max-projects');
   }
   const maxProjects = positiveInteger(values['max-projects'] ?? '100', '--max-projects', 1000);
+  const fullEnrichment = Boolean(values.full) && !values.type && values['max-pages'] === undefined;
   const config = configuration();
   mkdirSync(dirname(config.statePath), { recursive: true });
 
@@ -339,7 +418,7 @@ async function main() {
     }
     const db = new DatabaseSync(config.statePath);
     try {
-      await synchronize(db, config, { full: Boolean(values.full), maxPages, kind, compatibility, projects, maxProjects });
+      await synchronize(db, config, { full: Boolean(values.full), maxPages, kind, compatibility, metadata, projects, maxProjects, fullEnrichment });
     } finally {
       db.close();
     }
