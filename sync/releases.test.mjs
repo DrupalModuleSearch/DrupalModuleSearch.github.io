@@ -40,6 +40,11 @@ test('HTTP 200 missing histories are empty, while unexpected feeds still fail', 
     '<?xml version="1.0" encoding="utf-8"?><error>No release history available for preview_disable current.</error>',
   );
   assert.equal(await fetchReleaseFeed(missing, 'preview_disable'), null);
+  const missingProject = async () => new Response(
+    '<error>No release history was found for the requested project (B4D).</error>',
+  );
+  assert.equal(await fetchReleaseFeed(missingProject, 'B4D'), null);
+  await assert.rejects(fetchReleaseFeed(missingProject, 'another_project'), /Unexpected Drupal release feed/);
   const unexpected = async () => new Response('<error>Maintenance in progress.</error>');
   await assert.rejects(fetchReleaseFeed(unexpected, 'preview_disable'), /Unexpected Drupal release feed/);
 });

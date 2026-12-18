@@ -161,7 +161,9 @@ export function createThemeSource(request, endpoint) {
       const { list, next } = await legacyList(request, url);
       if (next != null) {
         const nextUrl = new URL(next, url);
-        if (nextUrl.origin !== url.origin || Number(nextUrl.searchParams.get('page')) !== scan.cursor + 1) {
+        // Drupal may advertise legacy pages on classic.drupal.org. We only
+        // use the page number and reconstruct requests against our configured endpoint.
+        if (Number(nextUrl.searchParams.get('page')) !== scan.cursor + 1) {
           throw new Error('Drupal returned an invalid next theme page');
         }
       }
