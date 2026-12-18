@@ -79,6 +79,8 @@ test('sync resumes, replays failed imports, and reconciles each project type ind
         const page = Number(url.searchParams.get('page'));
         const limit = Number(url.searchParams.get('limit'));
         const next = new URL(url);
+        next.host = 'classic.drupal.org';
+        next.protocol = 'https:';
         next.searchParams.set('page', String(page + 1));
         reply({
           self: url.href,
